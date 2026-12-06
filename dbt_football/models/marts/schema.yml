@@ -1,0 +1,34 @@
+version: 2
+
+models:
+  - name: dim_teams
+    description: "Référentiel unique des équipes"
+    columns:
+      - name: team_id
+        tests:
+          - unique
+          - not_null
+      - name: team_name
+        tests:
+          - not_null
+
+  - name: fct_matches
+    description: "Table de faits des matchs et points attribués"
+    columns:
+      - name: match_id
+        tests:
+          - unique
+          - not_null
+      - name: match_outcome
+        tests:
+          - accepted_values:
+              values: ['HOME_WIN', 'AWAY_WIN', 'DRAW']
+              config:
+                where: "status = 'FINISHED'"
+
+  - name: mart_league_standings
+    description: "Classement calculé par compétition"
+    columns:
+      - name: team_name
+        tests:
+          - not_null
