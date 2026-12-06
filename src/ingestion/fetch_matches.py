@@ -7,7 +7,7 @@ from typing import Optional
 import pandas as pd
 import requests
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
 BASE_URL = "https://api.football-data.org/v4"
 
@@ -26,11 +26,6 @@ class TeamRef(BaseModel):
     name: str
 
 
-class CompetitionRef(BaseModel):
-    code: str
-    name: str
-
-
 class MatchRecord(BaseModel):
     id: int
     utcDate: str
@@ -43,10 +38,20 @@ class MatchRecord(BaseModel):
 
 def fetch_matches_payload(competition_code: str, api_key: str) -> dict:
     url = f"{BASE_URL}/competitions/{competition_code}/matches"
-    headers = {"X-Auth-Token": api_key}
+    headers = {"X-Auth-Token": api_key.strip()}
     response = requests.get(url, headers=headers, timeout=30)
-    response.raise_for_status()
+    if not response.ok:
+        raise RuntimeError(f"Erreur API ({response.status_code}) : {response.text}")
     return response.json()
+
+
+def load_latest_raw_json(competition_code: str, raw_dir: Path) -> Optional[dict]:
+    files = sorted(raw_dir.glob(f"matches_{competition_code}_*.json"))
+    if not files:
+        return None
+    latest = files[-1]
+    print(f"[Fallback] Utilisation du cache brut local : {latest.name}")
+    return json.loads(latest.read_text(encoding="utf-8"))
 
 
 def save_raw_json(payload: dict, competition_code: str, raw_dir: Path) -> Path:
@@ -89,26 +94,31 @@ def validate_and_normalize(payload: dict, competition_code: str) -> pd.DataFrame
 
 def main() -> None:
     project_root = Path(__file__).resolve().parents[2]
-    load_dotenv(project_root / ".env")
+    load_dotenv(project_root / ".env", override=True)
 
     api_key = os.getenv("FOOTBALL_API_KEY", "").strip()
-    if not api_key or api_key == "ta_cle_api_ici":
-        raise RuntimeError(
-            "Clé API manquante. Renseigne FOOTBALL_API_KEY dans le fichier .env avant de lancer le script."
-        )
-
-    competition_code = os.getenv("COMPETITION_CODE", "FL1")
+    competition_code = os.getenv("COMPETITION_CODE", "FL1").strip()
     raw_dir = project_root / "data" / "raw"
     processed_dir = project_root / "data" / "processed"
     processed_dir.mkdir(parents=True, exist_ok=True)
 
-    payload = fetch_matches_payload(competition_code, api_key)
-    raw_file = save_raw_json(payload, competition_code, raw_dir)
-    df = validate_and_normalize(payload, competition_code)
+    payload = None
+    if api_key and api_key != "your_football_data_org_api_key":
+        try:
+            payload = fetch_matches_payload(competition_code, api_key)
+            raw_file = save_raw_json(payload, competition_code, raw_dir)
+            print(f"JSON brut enregistré : {raw_file}")
+        except Exception as exc:
+            print(f"Avertissement API : {exc}")
 
+    if payload is None:
+        payload = load_latest_raw_json(competition_code, raw_dir)
+        if payload is None:
+            raise RuntimeError("Aucune donnée API ni cache local disponible dans data/raw/.")
+
+    df = validate_and_normalize(payload, competition_code)
     parquet_path = processed_dir / f"matches_{competition_code}.parquet"
     df.to_parquet(parquet_path, index=False)
-    print(f"JSON brut enregistré : {raw_file}")
     print(f"Parquet enregistré : {parquet_path} ({len(df)} lignes)")
 
 
